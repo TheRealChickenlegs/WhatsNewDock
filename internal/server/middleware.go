@@ -76,6 +76,29 @@ func requestLogger(next http.Handler) http.Handler {
 	})
 }
 
+// resolveSession validates the signed session cookie and, for local accounts,
+// verifies that the user still exists in the database and refreshes their live
+// role so deletions and role demotions take effect immediately.
+// Returns (claims, httpStatus) where httpStatus == 0 on success.
+func (s *Server) resolveSession(token string) (*auth.Claims, int) {
+	claims, err := s.auth.ValidateSession(token)
+	if err != nil {
+		return nil, http.StatusUnauthorized
+	}
+	if claims.Source == "local" {
+		u, err := s.st.GetUserByUsername(claims.Username)
+		if err != nil {
+			slog.Error("session user lookup failed", "username", claims.Username, "err", err)
+			return nil, http.StatusInternalServerError
+		}
+		if u == nil {
+			return nil, http.StatusUnauthorized
+		}
+		claims.Role = u.Role
+	}
+	return claims, 0
+}
+
 // requireSession enforces a valid session cookie and, for mutating methods, a
 // same-origin marker header (lightweight CSRF protection).
 func (s *Server) requireSession(next http.Handler) http.Handler {
@@ -89,9 +112,13 @@ func (s *Server) requireSession(next http.Handler) http.Handler {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 			return
 		}
-		claims, err := s.auth.ValidateSession(cookie.Value)
-		if err != nil {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		claims, status := s.resolveSession(cookie.Value)
+		if status != 0 {
+			msg := "unauthorized"
+			if status == http.StatusInternalServerError {
+				msg = "internal error"
+			}
+			writeJSON(w, status, map[string]string{"error": msg})
 			return
 		}
 		ctx := context.WithValue(r.Context(), ctxClaims, claims)
