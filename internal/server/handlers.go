@@ -78,8 +78,8 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"authenticated": false})
 		return
 	}
-	claims, err := s.auth.ValidateSession(cookie.Value)
-	if err != nil {
+	claims, status := s.resolveSession(cookie.Value)
+	if status != 0 {
 		writeJSON(w, http.StatusOK, map[string]any{"authenticated": false})
 		return
 	}
